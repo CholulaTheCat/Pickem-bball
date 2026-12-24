@@ -125,3 +125,12 @@ test('error detail keeps the cause but never a token', async () => {
   assert.match(d, /ENOTFOUND x-123\.upstash\.io/);
   assert.ok(d.length <= 200);
 });
+
+test('database env values tolerate pasted quotes, spaces and a missing scheme', async () => {
+  const { cleanEnv, cleanUrl } = await import('../lib/store.js');
+  assert.equal(cleanUrl('"https://x-1.upstash.io"'), 'https://x-1.upstash.io');
+  assert.equal(cleanUrl(" 'https://x-1.upstash.io' \n"), 'https://x-1.upstash.io');
+  assert.equal(cleanUrl('x-1.upstash.io'), 'https://x-1.upstash.io');
+  assert.equal(cleanEnv('"abc123"'), 'abc123');
+  assert.equal(cleanUrl(undefined), '');
+});
