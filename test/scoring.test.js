@@ -114,3 +114,14 @@ test('storage errors get a short, secret-free reason', async () => {
   assert.match(describeStoreError(new Error('fetch failed: getaddrinfo ENOTFOUND x.upstash.io')), /not reachable/);
   assert.equal(describeStoreError(new Error('something odd')), 'Database error');
 });
+
+test('error detail keeps the cause but never a token', async () => {
+  const { errorDetail } = await import('../api/state.js');
+  const token = 'AXk1ASQgYjQ4ZTFhNzEtZmFrZS10b2tlbi12YWx1ZQ';
+  const err = new Error(`fetch failed for https://x-123.upstash.io?_token=${token} Bearer ${token}`);
+  err.cause = { code: 'ENOTFOUND', message: 'getaddrinfo ENOTFOUND x-123.upstash.io' };
+  const d = errorDetail(err);
+  assert.ok(!d.includes(token), d);
+  assert.match(d, /ENOTFOUND x-123\.upstash\.io/);
+  assert.ok(d.length <= 200);
+});

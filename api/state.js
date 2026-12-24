@@ -1,5 +1,5 @@
 import { TEAMS } from '../public/shared/teams.js';
-import { getPlayers, getAllPicks, usingRedis } from '../lib/store.js';
+import { getPlayers, getAllPicks, usingRedis, dbHost } from '../lib/store.js';
 import { lockAt, send } from '../lib/http.js';
 
 /** A short, secret-free explanation of a storage failure for the page banner. */
@@ -9,6 +9,16 @@ export function describeStoreError(err) {
   if (/unauthori[sz]ed|WRONGPASS|invalid token|NOPERM|401|403/i.test(msg)) return 'Database credentials were rejected';
   if (/ENOTFOUND|ECONNREFUSED|ETIMEDOUT|fetch failed|getaddrinfo|404/i.test(msg)) return 'Database not reachable (it may have been archived or deleted)';
   return 'Database error';
+}
+
+/** The raw error text (plus its network cause) with anything secret-looking removed. */
+export function errorDetail(err) {
+  const cause = err?.cause ? ` (${[err.cause.code, err.cause.message].filter(Boolean).join(': ')})` : '';
+  return `${err?.message || err}${cause}`
+    .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
+    .replace(/\?\S*/g, '')
+    .replace(/[A-Za-z0-9_\-=+/]{24,}/g, '[redacted]')
+    .slice(0, 200);
 }
 
 export default async function handler(req, res) {
@@ -26,8 +36,9 @@ export default async function handler(req, res) {
       persistent: usingRedis,
     });
   } catch (err) {
-    console.error(err);
+    console.error(err, err?.cause);
     res.setHeader('Cache-Control', 'no-store');
-    send(res, 500, { error: 'Could not load picks', reason: describeStoreError(err) });
+    const detail = errorDetail(err);
+    send(res, 500, { error: 'Could not load picks', reason: describeStoreError(new Error(detail)), detail, dbHost });
   }
 }
