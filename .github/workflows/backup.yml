@@ -1,6 +1,8 @@
 # Daily backup of everyone's picks. Also keeps the Upstash database active,
 # since free databases that sit idle can be archived.
-# Backups are private Actions artifacts (only repo collaborators can download them).
+# This repo is public and anyone with a GitHub account can download artifacts from it,
+# so the backup is only saved encrypted, and only when the BACKUP_PASSPHRASE
+# repository secret is set. Without it the job still keeps the database active.
 name: Backup picks
 
 on:
@@ -31,9 +33,23 @@ jobs:
             exit 1
           fi
           echo "DATE=$(date -u +%F)" >> "$GITHUB_ENV"
-      - name: Save backup
+      - name: Encrypt backup
+        id: encrypt
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          if [ -z "$BACKUP_PASSPHRASE" ]; then
+            echo "::notice::BACKUP_PASSPHRASE secret not set; database kept active but no backup saved"
+            rm -f picks.json
+            exit 0
+          fi
+          openssl enc -aes-256-cbc -pbkdf2 -salt -in picks.json -out picks.json.enc -pass env:BACKUP_PASSPHRASE
+          rm -f picks.json
+          echo "saved=true" >> "$GITHUB_OUTPUT"
+      - name: Save encrypted backup
+        if: steps.encrypt.outputs.saved == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: picks-backup-${{ env.DATE }}
-          path: picks.json
+          path: picks.json.enc
           retention-days: 90

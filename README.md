@@ -44,9 +44,16 @@ Optional environment variables:
 
 Upstash can archive a free database that sits idle, and an archived or re-created database gets a **new address and token**. If that happens, the site shows standings but no players or picks, and `/api/state` reports `dbHost` and the exact error.
 
-- **Daily backup:** the *Backup picks* GitHub Action (`.github/workflows/backup.yml`) runs every day. It fetches `/api/state`, which also keeps the database active, and saves it as a private artifact (Actions → Backup picks → a run → Artifacts), kept for 90 days. If the site can't load picks, the run fails and GitHub emails you.
+- **Daily backup:** the *Backup picks* GitHub Action (`.github/workflows/backup.yml`) runs every day. It fetches `/api/state`, which also keeps the database active. If the site can't load picks, the run fails and GitHub emails you.
+  - Because this repo is public, anyone with a GitHub account can download its artifacts. So the backup is saved **only encrypted**, and only once you add a repository secret named `BACKUP_PASSPHRASE` (GitHub → repo Settings → Secrets and variables → Actions → New repository secret). Keep that passphrase somewhere safe.
+  - Backups are kept 90 days, under Actions → Backup picks → a run → Artifacts.
 - **Reconnect after a restore:** copy the database's new REST URL and token into Vercel → Settings → Environment Variables, remove any variable that still holds the old address, then redeploy.
-- **Restore from a backup:** download the artifact, unzip `picks.json`, then run:
+- **Restore from a backup:** download the artifact, unzip `picks.json.enc`, decrypt it, then run the restore:
+
+  ```sh
+  openssl enc -d -aes-256-cbc -pbkdf2 -in picks.json.enc -out picks.json   # asks for BACKUP_PASSPHRASE
+  ```
+
 
   ```sh
   UPSTASH_REDIS_REST_URL=... UPSTASH_REDIS_REST_TOKEN=... node scripts/restore.mjs picks.json --dry-run   # check
