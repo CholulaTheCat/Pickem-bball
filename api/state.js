@@ -34,6 +34,7 @@ export default async function handler(req, res) {
       lockAt: lockAt().toISOString(),
       now: new Date().toISOString(),
       persistent: usingRedis,
+      dbHost,
     });
   } catch (err) {
     console.error(err, err?.cause);

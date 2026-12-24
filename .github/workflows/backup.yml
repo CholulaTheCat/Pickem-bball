@@ -1,0 +1,39 @@
+# Daily backup of everyone's picks. Also keeps the Upstash database active,
+# since free databases that sit idle can be archived.
+# Backups are private Actions artifacts (only repo collaborators can download them).
+name: Backup picks
+
+on:
+  schedule:
+    - cron: '17 9 * * *' # daily, 09:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch picks from the live site
+        run: |
+          code=$(curl -sS -m 30 -o picks.json -w '%{http_code}' https://pickem-bball.vercel.app/api/state)
+          echo "HTTP $code"
+          if [ "$code" != "200" ]; then
+            echo "::error::Site returned $code: $(head -c 400 picks.json)"
+            exit 1
+          fi
+          players=$(jq '.players | length' picks.json)
+          picks=$(jq '[.picks[] | to_entries[] | select(.value.pick)] | length' picks.json)
+          echo "players=$players picks=$picks"
+          if [ "$players" -eq 0 ]; then
+            echo "::error::No players in the response; not saving an empty backup"
+            exit 1
+          fi
+          echo "DATE=$(date -u +%F)" >> "$GITHUB_ENV"
+      - name: Save backup
+        uses: actions/upload-artifact@v4
+        with:
+          name: picks-backup-${{ env.DATE }}
+          path: picks.json
+          retention-days: 90
