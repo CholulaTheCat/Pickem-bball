@@ -1,5 +1,5 @@
 import { PICKS, PICK_ORDER, teamStatus, pickResult, playerTotals, isDisagreement } from './shared/scoring.js';
-import { OUTLOOKS_AS_OF } from './shared/teams.js';
+import { OUTLOOKS_AS_OF, TEAMS, DEFAULT_LOCK_AT } from './shared/teams.js';
 
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -14,7 +14,8 @@ const store = {
 const narrow = () => window.matchMedia('(max-width: 899px)').matches;
 
 const state = {
-  teams: [], players: [], picks: {}, records: {}, lockAt: null, clockSkew: 0, preseason: true,
+  teams: TEAMS, players: [], picks: {}, records: {}, lockAt: new Date(DEFAULT_LOCK_AT), clockSkew: 0, preseason: true,
+  loadError: '', recentSaves: {}, lastRefresh: 0,
   me: store.get('pickem:me') || '',
   view: store.get('pickem:view') || (narrow() ? 'cards' : 'table'),
   conf: store.get('pickem:conf') || 'All',
@@ -40,7 +41,7 @@ async function api(path, body) {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   } : undefined);
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || `Request failed (${r.status})`);
+  if (!r.ok) throw new Error(data.reason || data.error || `Request failed (${r.status})`);
   return data;
 }
 
@@ -48,7 +49,15 @@ async function loadState() {
   const s = await api('/api/state');
   state.teams = s.teams;
   state.players = s.players;
-  state.picks = s.picks;
+  // The response may be a few seconds old (edge cache); keep anything saved here more recently.
+  const fresh = s.picks || {};
+  for (const [key, { entry, at }] of Object.entries(state.recentSaves)) {
+    if (Date.now() - at > 90_000) { delete state.recentSaves[key]; continue; }
+    const [player, team] = key.split('|');
+    (fresh[player] ||= {})[team] = entry;
+  }
+  state.picks = fresh;
+  state.loadError = '';
   state.lockAt = new Date(s.lockAt);
   state.clockSkew = new Date(s.now).getTime() - Date.now();
   if (!s.persistent) banner('No database connected — picks are only kept in memory. See README to add Upstash Redis.');
@@ -141,7 +150,7 @@ function renderPlayerBar() {
   }).join('');
   $('#player-chips').innerHTML = state.players.length
     ? `${chips}<button class="pchip" data-me="" aria-pressed="${!state.me}">Everyone</button>`
-    : '<a href="#admin" class="muted small">Add players to start ↓</a>';
+    : state.loadError ? '<span class="muted small">Players unavailable</span>' : '<a href="#admin" class="muted small">Add players to start ↓</a>';
 
   $('#player-list').innerHTML = state.players.length
     ? state.players.map((p) => `<li>${esc(p)}${locked() ? '' : ` <button data-remove="${esc(p)}">Remove</button>`}</li>`).join('')
@@ -188,7 +197,9 @@ function renderScoreboard(st) {
       </div>
       ${breakdownChart(p, t.counts, max)}
     </div>`;
-  }).join('') : '<p class="muted">No players yet — add them at the bottom of the page.</p>';
+  }).join('') : state.loadError
+    ? `<p class="muted">Players and picks couldn't be loaded: ${esc(state.loadError)}. Standings below are still live.</p>`
+    : '<p class="muted">No players yet — add them at the bottom of the page.</p>';
 }
 
 function renderControls() {
@@ -343,6 +354,7 @@ async function savePick(team, patch) {
   try {
     const { entry } = await api('/api/pick', { player: state.me, team, ...patch });
     state.picks[state.me][team] = entry;
+    state.recentSaves[`${state.me}|${team}`] = { entry, at: Date.now() };
     toast('pick' in patch ? (patch.pick ? `${team}: ${PICKS[patch.pick].label}` : `${team}: pick cleared`) : 'Note saved');
   } catch (err) {
     state.picks[state.me][team] = before;
@@ -438,19 +450,36 @@ $('#player-list').addEventListener('click', (e) => {
 // ---------- boot ----------
 
 async function refresh() {
+  state.lastRefresh = Date.now();
   try {
+    banner('');
     await loadState();
-    safeRender();
   } catch (err) {
-    banner(`Couldn't reach the server: ${err.message}`);
+    state.loadError = err.message;
+    banner(`Couldn't load players and picks: ${err.message}. Team standings are still live.`);
   }
+  safeRender();
 }
 
+// Poll for other people's picks only while this tab is visible, and slowly once picks lock.
+let pollTimer;
+function schedulePoll() {
+  clearTimeout(pollTimer);
+  if (document.visibilityState !== 'visible') return;
+  pollTimer = setTimeout(async () => { await refresh(); schedulePoll(); }, locked() ? 5 * 60_000 : 60_000);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') { clearTimeout(pollTimer); return; }
+  if (Date.now() - state.lastRefresh > 30_000) refresh();
+  schedulePoll();
+});
+
 (async () => {
+  render(); // teams from static data straight away
   await Promise.all([refresh(), loadStandings()]);
   render();
-  setInterval(refresh, 60_000);                                    // shared picks
-  setInterval(() => loadStandings().then(safeRender), 15 * 60_000); // records
+  schedulePoll();
+  setInterval(() => { if (document.visibilityState === 'visible') loadStandings().then(safeRender); }, 15 * 60_000); // records
   let wasLocked = locked();
   setInterval(() => {
     renderLock();

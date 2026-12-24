@@ -106,3 +106,11 @@ test('standings endpoint skips ESPN before tip-off', async () => {
   assert.equal(res.body.preseason, true);
   assert.deepEqual(res.body.records, {});
 });
+
+test('storage errors get a short, secret-free reason', async () => {
+  const { describeStoreError } = await import('../api/state.js');
+  assert.equal(describeStoreError(new Error('ERR max requests limit exceeded. Limit: 500000, Usage: 500000')), 'Database monthly request limit reached');
+  assert.equal(describeStoreError(new Error('WRONGPASS invalid or missing auth token')), 'Database credentials were rejected');
+  assert.match(describeStoreError(new Error('fetch failed: getaddrinfo ENOTFOUND x.upstash.io')), /not reachable/);
+  assert.equal(describeStoreError(new Error('something odd')), 'Database error');
+});
