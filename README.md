@@ -69,6 +69,6 @@ api/               Vercel serverless functions: state, pick, players, standings
 lib/               storage (Upstash Redis / in-memory), HTTP helpers, ESPN parser
 dev-server.js      local server that mimics Vercel
 scripts/           restore.mjs (load a backup into the database)
-.github/workflows/ backup.yml (daily private backup + keep-alive)
+.github/workflows/ backup.yml (daily keep-alive + encrypted backup)
 test/              node:test unit tests
 ```
